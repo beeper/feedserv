@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -30,9 +29,7 @@ func (fs *FeedServ) HandleFeedEvent(_ mautrix.EventSource, evt *event.Event) {
 	log = log.With().Str("feed_id", feed.id).Logger()
 	log.Debug().Msg("Received new event in feed room")
 
-	ctx, cancel := context.WithTimeout(log.WithContext(context.Background()), thumbnailTimeout)
-	fs.addThumbnails(ctx, evt)
-	cancel()
+	fs.addThumbnails(log, evt)
 
 	feed.updateLock.Lock()
 	defer feed.updateLock.Unlock()

@@ -35,7 +35,9 @@ type Thumbnail struct {
 	Blurhash string              `json:"blurhash"`
 }
 
-func (fs *FeedServ) addThumbnails(ctx context.Context, evt *event.Event) {
+func (fs *FeedServ) addThumbnails(log zerolog.Logger, evt *event.Event) {
+	ctx, cancel := context.WithTimeout(log.WithContext(context.Background()), thumbnailTimeout)
+	defer cancel()
 	content := evt.Content.Raw
 	if newContent, ok := content["m.new_content"].(map[string]any); ok {
 		content = newContent
