@@ -56,15 +56,19 @@ func (feed *FeedConfig) pushEvent(log zerolog.Logger, evt *event.Event) {
 				Str("orig_sender", existingEvt.Sender.String()).
 				Msg("Dropping edit of message by different sender")
 			return
+		} else if content.NewContent == nil {
+			log.Warn().Msg("Dropping edit without new content")
+			return
 		} else {
 			log.Info().
 				Str("original_event_id", existingEvt.ID.String()).
 				Msg("Overriding content of original event with edit")
-			newRaw, _ := evt.Content.Raw["m.new_content"].(map[string]any)
-			if relatesTo, ok := existingEvt.Content.Raw["m.relates_to"]; ok && newRaw != nil {
-				newRaw["m.relates_to"] = relatesTo
+			if newRaw, ok := evt.Content.Raw["m.new_content"].(map[string]any); ok {
+				if relatesTo, ok := existingEvt.Content.Raw["m.relates_to"]; ok {
+					newRaw["m.relates_to"] = relatesTo
+				}
+				existingEvt.Content.Raw = newRaw
 			}
-			existingEvt.Content.Raw = newRaw
 			existingEvt.Content.Parsed = content.NewContent
 			existingEvt.Type = evt.Type
 			existingEvt.Mautrix.EditedAt = time.UnixMilli(evt.Timestamp).UTC()

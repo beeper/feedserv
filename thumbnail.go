@@ -22,22 +22,12 @@ import (
 )
 
 const thumbnailMaxSize = 800
-const thumbnailTimeout = 2 * time.Minute
-const thumbnailCacheAccountDataType = "com.beeper.feedserv_thumbnails"
+const thumbnailTimeout = 30 * time.Second
 
 type Thumbnail struct {
 	URL      id.ContentURIString `json:"url,omitempty"`
 	Info     *event.FileInfo     `json:"info,omitempty"`
 	Blurhash string              `json:"blurhash"`
-}
-
-func (fs *FeedServ) loadThumbnailCache() error {
-	fs.thumbnails = make(map[id.ContentURIString]*Thumbnail)
-	err := fs.Client.GetAccountData(thumbnailCacheAccountDataType, &fs.thumbnails)
-	if errors.Is(err, mautrix.MNotFound) {
-		return nil
-	}
-	return err
 }
 
 func (fs *FeedServ) addThumbnails(log zerolog.Logger, evt *event.Event) {
@@ -63,10 +53,7 @@ func (fs *FeedServ) addMediaThumbnail(ctx context.Context, content map[string]an
 		return
 	}
 	info, _ := content["info"].(map[string]any)
-	if info == nil {
-		info = make(map[string]any)
-		content["info"] = info
-	} else if info["thumbnail_url"] != nil || info["thumbnail_file"] != nil {
+	if info["thumbnail_url"] != nil || info["thumbnail_file"] != nil {
 		return
 	}
 	mimeType, _ := info["mimetype"].(string)
@@ -74,6 +61,10 @@ func (fs *FeedServ) addMediaThumbnail(ctx context.Context, content map[string]an
 	if err != nil {
 		log.Err(err).Str("url", url).Msg("Failed to create thumbnail for media")
 		return
+	}
+	if info == nil {
+		info = make(map[string]any)
+		content["info"] = info
 	}
 	if thumbnail.URL != "" {
 		info["thumbnail_url"] = thumbnail.URL
@@ -111,32 +102,31 @@ func (fs *FeedServ) addLinkPreviewThumbnails(ctx context.Context, content map[st
 }
 
 func (fs *FeedServ) getThumbnail(ctx context.Context, source id.ContentURIString, mimeType string, isVideo bool) (*Thumbnail, error) {
-	fs.thumbnailLock.Lock()
-	cached, ok := fs.thumbnails[source]
-	fs.thumbnailLock.Unlock()
-	if ok {
-		return cached, nil
-	}
-	thumbnail, err := fs.createThumbnail(ctx, source, mimeType, isVideo)
-	if err != nil {
-		return nil, err
-	}
-	fs.thumbnailLock.Lock()
-	defer fs.thumbnailLock.Unlock()
-	fs.thumbnails[source] = thumbnail
-	err = fs.Client.SetAccountData(thumbnailCacheAccountDataType, fs.thumbnails)
-	if err != nil {
-		zerolog.Ctx(ctx).Err(err).Msg("Failed to save thumbnail cache")
-	}
-	return thumbnail, nil
-}
-
-func (fs *FeedServ) createThumbnail(ctx context.Context, source id.ContentURIString, mimeType string, isVideo bool) (*Thumbnail, error) {
 	parsedSource, err := source.Parse()
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse URL: %w", err)
 	}
-	data, err := fs.Media.DownloadBytesContext(ctx, parsedSource)
+	cacheType := fmt.Sprintf("com.beeper.feedserv_thumbnail.%s.%s", parsedSource.Homeserver, parsedSource.FileID)
+	var cached Thumbnail
+	err = fs.Client.GetAccountData(cacheType, &cached)
+	if err == nil {
+		return &cached, nil
+	} else if !errors.Is(err, mautrix.MNotFound) {
+		zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to get cached thumbnail")
+	}
+	thumbnail, err := fs.createThumbnail(ctx, parsedSource, mimeType, isVideo)
+	if err != nil {
+		return nil, err
+	}
+	err = fs.Client.SetAccountData(cacheType, thumbnail)
+	if err != nil {
+		zerolog.Ctx(ctx).Err(err).Msg("Failed to cache thumbnail")
+	}
+	return thumbnail, nil
+}
+
+func (fs *FeedServ) createThumbnail(ctx context.Context, source id.ContentURI, mimeType string, isVideo bool) (*Thumbnail, error) {
+	data, err := fs.Media.DownloadBytesContext(ctx, source)
 	if err != nil {
 		return nil, fmt.Errorf("failed to download: %w", err)
 	}
