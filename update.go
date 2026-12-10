@@ -29,6 +29,8 @@ func (fs *FeedServ) HandleFeedEvent(_ mautrix.EventSource, evt *event.Event) {
 	log = log.With().Str("feed_id", feed.id).Logger()
 	log.Debug().Msg("Received new event in feed room")
 
+	fs.addThumbnails(log, evt)
+
 	feed.updateLock.Lock()
 	defer feed.updateLock.Unlock()
 
@@ -58,6 +60,11 @@ func (feed *FeedConfig) pushEvent(log zerolog.Logger, evt *event.Event) {
 			log.Info().
 				Str("original_event_id", existingEvt.ID.String()).
 				Msg("Overriding content of original event with edit")
+			newRaw, _ := evt.Content.Raw["m.new_content"].(map[string]any)
+			if relatesTo, ok := existingEvt.Content.Raw["m.relates_to"]; ok && newRaw != nil {
+				newRaw["m.relates_to"] = relatesTo
+			}
+			existingEvt.Content.Raw = newRaw
 			existingEvt.Content.Parsed = content.NewContent
 			existingEvt.Type = evt.Type
 			existingEvt.Mautrix.EditedAt = time.UnixMilli(evt.Timestamp).UTC()

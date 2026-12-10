@@ -48,6 +48,9 @@ type FeedServ struct {
 	Client *mautrix.Client
 	Media  *mautrix.Client
 	Log    *zerolog.Logger
+
+	thumbnails    map[id.ContentURIString]*Thumbnail
+	thumbnailLock sync.Mutex
 }
 
 var (
@@ -85,6 +88,9 @@ func main() {
 		Client: cli,
 		Media:  mediaCli,
 		Log:    log,
+	}
+	if err = fs.loadThumbnailCache(); err != nil {
+		log.Warn().Err(err).Msg("Failed to load thumbnail cache")
 	}
 
 	var wg sync.WaitGroup
