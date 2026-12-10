@@ -9,6 +9,7 @@ import (
 	_ "image/gif"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"time"
 
 	"github.com/buckket/go-blurhash"
@@ -23,6 +24,10 @@ import (
 
 const thumbnailMaxSize = 800
 const thumbnailTimeout = 30 * time.Second
+const thumbnailMaxSourceBytes = 64 * 1024 * 1024
+const thumbnailMaxSourcePixels = 64 * 1000 * 1000
+
+var errUnsupportedMedia = errors.New("unsupported media")
 
 type Thumbnail struct {
 	URL      id.ContentURIString `json:"url,omitempty"`
@@ -30,9 +35,7 @@ type Thumbnail struct {
 	Blurhash string              `json:"blurhash"`
 }
 
-func (fs *FeedServ) addThumbnails(log zerolog.Logger, evt *event.Event) {
-	ctx, cancel := context.WithTimeout(log.WithContext(context.Background()), thumbnailTimeout)
-	defer cancel()
+func (fs *FeedServ) addThumbnails(ctx context.Context, evt *event.Event) {
 	content := evt.Content.Raw
 	if newContent, ok := content["m.new_content"].(map[string]any); ok {
 		content = newContent
@@ -60,6 +63,8 @@ func (fs *FeedServ) addMediaThumbnail(ctx context.Context, content map[string]an
 	thumbnail, err := fs.getThumbnail(ctx, id.ContentURIString(url), mimeType, msgType == string(event.MsgVideo))
 	if err != nil {
 		log.Err(err).Str("url", url).Msg("Failed to create thumbnail for media")
+		return
+	} else if thumbnail.Blurhash == "" {
 		return
 	}
 	if info == nil {
@@ -89,6 +94,8 @@ func (fs *FeedServ) addLinkPreviewThumbnails(ctx context.Context, content map[st
 		if err != nil {
 			zerolog.Ctx(ctx).Err(err).Str("url", imageURL).Msg("Failed to create thumbnail for link preview")
 			continue
+		} else if thumbnail.Blurhash == "" {
+			continue
 		}
 		if thumbnail.URL != "" {
 			preview["og:image"] = thumbnail.URL
@@ -114,21 +121,41 @@ func (fs *FeedServ) getThumbnail(ctx context.Context, source id.ContentURIString
 	} else if !errors.Is(err, mautrix.MNotFound) {
 		zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to get cached thumbnail")
 	}
-	thumbnail, err := fs.createThumbnail(ctx, parsedSource, mimeType, isVideo)
-	if err != nil {
-		return nil, err
+	thumbnail, createErr := fs.createThumbnail(ctx, parsedSource, mimeType, isVideo)
+	if errors.Is(createErr, errUnsupportedMedia) && ctx.Err() == nil {
+		thumbnail = &Thumbnail{}
+	} else if createErr != nil {
+		return nil, createErr
 	}
 	err = fs.Client.SetAccountData(cacheType, thumbnail)
 	if err != nil {
 		zerolog.Ctx(ctx).Err(err).Msg("Failed to cache thumbnail")
 	}
+	if createErr != nil {
+		return nil, createErr
+	}
 	return thumbnail, nil
 }
 
-func (fs *FeedServ) createThumbnail(ctx context.Context, source id.ContentURI, mimeType string, isVideo bool) (*Thumbnail, error) {
-	data, err := fs.Media.DownloadBytesContext(ctx, source)
+func (fs *FeedServ) downloadThumbnailSource(ctx context.Context, source id.ContentURI) ([]byte, error) {
+	reader, err := fs.Media.DownloadContext(ctx, source)
 	if err != nil {
 		return nil, fmt.Errorf("failed to download: %w", err)
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(io.LimitReader(reader, thumbnailMaxSourceBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("failed to download: %w", err)
+	} else if len(data) > thumbnailMaxSourceBytes {
+		return nil, fmt.Errorf("%w: file is over %d bytes", errUnsupportedMedia, thumbnailMaxSourceBytes)
+	}
+	return data, nil
+}
+
+func (fs *FeedServ) createThumbnail(ctx context.Context, source id.ContentURI, mimeType string, isVideo bool) (*Thumbnail, error) {
+	data, err := fs.downloadThumbnailSource(ctx, source)
+	if err != nil {
+		return nil, err
 	}
 	if isVideo {
 		if !ffmpeg.Supported() {
@@ -136,12 +163,18 @@ func (fs *FeedServ) createThumbnail(ctx context.Context, source id.ContentURI, m
 		}
 		data, err = ffmpeg.ConvertBytes(ctx, data, ".jpg", nil, []string{"-vf", "thumbnail", "-frames:v", "1", "-update", "1", "-f", "image2"}, mimeType)
 		if err != nil {
-			return nil, fmt.Errorf("failed to extract first frame: %w", err)
+			return nil, fmt.Errorf("%w: failed to extract frame: %w", errUnsupportedMedia, err)
 		}
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("%w: failed to decode image: %w", errUnsupportedMedia, err)
+	} else if cfg.Width*cfg.Height > thumbnailMaxSourcePixels {
+		return nil, fmt.Errorf("%w: image is %dx%d", errUnsupportedMedia, cfg.Width, cfg.Height)
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("failed to decode image: %w", err)
+		return nil, fmt.Errorf("%w: failed to decode image: %w", errUnsupportedMedia, err)
 	}
 	width, height := img.Bounds().Dx(), img.Bounds().Dy()
 	needsThumbnail := isVideo || width > thumbnailMaxSize || height > thumbnailMaxSize

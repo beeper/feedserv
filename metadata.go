@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"time"
 
 	"maunium.net/go/mautrix"
@@ -112,10 +113,12 @@ func (fs *FeedServ) InitSyncFeed(feed *FeedConfig) {
 	if err != nil {
 		log.Fatal().Err(err).Msg("Failed to fetch room messages")
 	}
+	ctx, cancel := context.WithTimeout(log.WithContext(context.Background()), thumbnailTimeout)
+	defer cancel()
 	for i := len(resp.Chunk) - 1; i >= 0; i-- {
 		evt := resp.Chunk[i]
 		_ = evt.Content.ParseRaw(evt.Type)
-		fs.addThumbnails(log, evt)
+		fs.addThumbnails(ctx, evt)
 		feed.pushEvent(log, evt)
 	}
 	log.Info().
