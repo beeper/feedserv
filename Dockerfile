@@ -9,7 +9,7 @@ RUN CGO_ENABLED=0 go build -o /usr/bin/feedserv -ldflags "-X main.Commit=$COMMIT
 
 FROM alpine:3.24
 
-RUN apk add --no-cache ca-certificates
+RUN apk add --no-cache ca-certificates ffmpeg
 
 ENV FEEDSERV_CONFIG_PATH=/data/config.yaml
 VOLUME /data

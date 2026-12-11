@@ -115,6 +115,7 @@ func (fs *FeedServ) InitSyncFeed(feed *FeedConfig) {
 	for i := len(resp.Chunk) - 1; i >= 0; i-- {
 		evt := resp.Chunk[i]
 		_ = evt.Content.ParseRaw(evt.Type)
+		fs.addThumbnails(log, evt)
 		feed.pushEvent(log, evt)
 	}
 	log.Info().
