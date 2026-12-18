@@ -74,6 +74,8 @@ func (feed *FeedConfig) pushEvent(log zerolog.Logger, evt *event.Event) {
 			existingEvt.Mautrix.EditedAt = time.UnixMilli(evt.Timestamp).UTC()
 			existingEvt.Mautrix.LastEditID = evt.ID
 		}
+	} else if _, found := feed.entries.Get(evt.ID); found {
+		log.Debug().Msg("Dropping duplicate event already in feed")
 	} else {
 		feed.entries.Push(evt.ID, evt)
 	}
