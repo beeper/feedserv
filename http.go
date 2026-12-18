@@ -81,9 +81,11 @@ func (fs *FeedServ) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Add("ETag", hash)
 	w.Header().Add("Cache-Control", "public, max-age=60, s-maxage=60, stale-while-revalidate=60, stale-if-error=86400")
 
-	if r.Header.Get("If-None-Match") == hash {
-		w.WriteHeader(http.StatusNotModified)
-		return
+	if inm := r.Header.Get("If-None-Match"); inm != "" {
+		if inm == hash {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 	} else if ifModifiedSinceStr := r.Header.Get("If-Modified-Since"); ifModifiedSinceStr != "" {
 		ifModifiedSince, err := time.Parse(http.TimeFormat, ifModifiedSinceStr)
 		if err == nil && !lastMod.Truncate(time.Second).After(ifModifiedSince) {
