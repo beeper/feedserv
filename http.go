@@ -86,7 +86,7 @@ func (fs *FeedServ) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	} else if ifModifiedSinceStr := r.Header.Get("If-Modified-Since"); ifModifiedSinceStr != "" {
 		ifModifiedSince, err := time.Parse(http.TimeFormat, ifModifiedSinceStr)
-		if err == nil && !ifModifiedSince.After(lastMod) {
+		if err == nil && !lastMod.Truncate(time.Second).After(ifModifiedSince) {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
